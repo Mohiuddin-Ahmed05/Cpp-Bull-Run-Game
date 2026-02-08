@@ -1,3 +1,4 @@
+// src/GameScene.cpp
 #include "GameScene.h"
 
 #include <algorithm>
@@ -5,27 +6,37 @@
 #include <ctime>
 
 #include "Game.h"
+#include "Text.h" // drawTextCentered()
 
 static float frand01() {
   return (float)std::rand() / (float)RAND_MAX;
 }
 
-static float clampf(float v, float lo, float hi) {
-  return (v < lo) ? lo : (v > hi) ? hi : v;
+static bool AABB(const SDL_FRect& a, const SDL_FRect& b) {
+  return !(a.x + a.w <= b.x || b.x + b.w <= a.x ||
+           a.y + a.h <= b.y || b.y + b.h <= a.y);
+}
+
+// Solid rules:
+// - JumpOver blocks always.
+// - DuckUnder blocks only when NOT ducking.
+static bool isSolidForPlayer(const Obstacle& o, bool ducking) {
+  if (o.type == ObstacleType::JumpOver) return true;
+  if (o.type == ObstacleType::DuckUnder) return !ducking;
+  return true;
 }
 
 GameScene::GameScene(Game* game) : m_game(game) {
   std::srand((unsigned)std::time(nullptr));
-
   buildLevels();
 
-  // Simple “person” (no face): rectangle
+  // Player (no face)
   player.w = 44.0f;
   player.h = 92.0f;
   player.x = 120.0f;
   player.y = groundY - player.h;
 
-  // “Bull” (no face): rectangle
+  // Bull (no face)
   bull.w = 86.0f;
   bull.h = 62.0f;
 
@@ -70,7 +81,12 @@ void GameScene::startLevel(int idx) {
   // camera
   camX = 0.0f;
 
+  // obstacles
   generateObstacles(def);
+
+  // HUD strings
+  hudLevelText = "Level " + std::to_string(levelIndex + 1) + " / " + std::to_string((int)levels.size());
+  overlayText.clear();
 }
 
 void GameScene::restartLevel() {
@@ -81,7 +97,7 @@ void GameScene::generateObstacles(const LevelDef& def) {
   obstacles.clear();
   obstacles.reserve(def.obstacleCount);
 
-  float x = 520.0f; // start ahead of player
+  float x = 520.0f;
   for (int i = 0; i < def.obstacleCount; ++i) {
     float jitter = (frand01() - 0.5f) * 120.0f;
     x += def.obstacleSpacing + jitter;
@@ -90,14 +106,14 @@ void GameScene::generateObstacles(const LevelDef& def) {
     bool makeDuck = (frand01() < 0.45f);
 
     if (makeDuck) {
-      // overhead bar -> must duck under
+      // overhead bar
       o.type = ObstacleType::DuckUnder;
       o.rect.w = 140.0f;
       o.rect.h = 24.0f;
       o.rect.x = x;
       o.rect.y = (groundY - 92.0f) + 22.0f;
     } else {
-      // ground block -> can jump over OR stand on top (platform)
+      // ground block (solid)
       o.type = ObstacleType::JumpOver;
       o.rect.w = 58.0f;
       o.rect.h = 48.0f;
@@ -105,9 +121,7 @@ void GameScene::generateObstacles(const LevelDef& def) {
       o.rect.y = groundY - o.rect.h;
     }
 
-    if (o.rect.x < def.length - 220.0f) {
-      obstacles.push_back(o);
-    }
+    if (o.rect.x < def.length - 220.0f) obstacles.push_back(o);
   }
 }
 
@@ -155,128 +169,43 @@ void GameScene::handleEvent(const SDL_Event& e) {
   }
 }
 
-void GameScene::update(float dt) {
-  if (waitingForEnter) {
-    jumpPressed = false;
-    return;
-  }
-
-  // Save previous position for collision resolution
-  const float prevX = player.x;
-  const float prevY = player.y;
-  const float prevBottom = prevY + player.h;
-
-  applyInput();
-  integrate(dt);
-
-  // First resolve ground (world floor)
-  resolveGround();
-
-  // Then resolve standing on top of platform obstacles (JumpOver)
-  // Only allow "landing" when falling
-  if (vy >= 0.0f) {
-    float bestTop = groundY;      // we want the highest surface we can land on (smallest top y)
-    bool landedOnPlatform = false;
-
-    const float newBottom = player.y + player.h;
-    for (const auto& o : obstacles) {
-      if (o.type != ObstacleType::JumpOver) continue;
-
-      // broad X overlap
-      const float px1 = player.x;
-      const float px2 = player.x + player.w;
-      const float ox1 = o.rect.x;
-      const float ox2 = o.rect.x + o.rect.w;
-
-      const bool overlapX = !(px2 <= ox1 || ox2 <= px1);
-      if (!overlapX) continue;
-
-      const float top = o.rect.y; // platform top
-      // did we cross the platform top this frame?
-      const bool wasAbove = prevBottom <= top + 0.5f;
-      const bool nowBelowOrTouching = newBottom >= top;
-
-      if (wasAbove && nowBelowOrTouching) {
-        // candidate landing surface
-        if (top < bestTop) {
-          bestTop = top;
-          landedOnPlatform = true;
-        }
-      }
-    }
-
-    if (landedOnPlatform) {
-      player.y = bestTop - player.h;
-      vy = 0.0f;
-      onGround = true;
-    }
-  }
-
-  // Handle overhead bars (DuckUnder):
-  // If you're NOT ducking and you intersect, push the player down just below the bar (soft collision),
-  // so it "bonks" you but doesn't restart the level.
-  // (If you are ducking, ignore it.)
-  if (!ducking) {
-    for (const auto& o : obstacles) {
-      if (o.type != ObstacleType::DuckUnder) continue;
-      if (!intersects(player, o.rect)) continue;
-
-      // Only resolve if your head is moving into the bar area from below
-      const float barBottom = o.rect.y + o.rect.h;
-      const float playerTop = player.y;
-      if (playerTop < barBottom && playerTop > o.rect.y - 60.0f) {
-        // push player down a bit (prevents "sticking" inside the bar)
-        player.y = barBottom + 0.5f;
-        // If that causes you to go below ground, clamp
-        float floorY = groundY - player.h;
-        if (player.y > floorY) player.y = floorY;
-        // stop upward movement
-        if (vy < 0.0f) vy = 0.0f;
-      }
-    }
-  }
-
-  // bull chase
-  bull.x += bullSpeed * dt;
-
-  // camera follow (use actual render size)
-  int rw = 960, rh = 540;
-  if (m_game) m_game->getRenderSize(rw, rh);
-
-  float targetCam = player.x - (float)rw * 0.30f;
-  camX = std::max(0.0f, targetCam);
-
-  // Only loss condition:
-  checkCaught();
-
-  checkGoalReached();
-
-  jumpPressed = false;
-}
-
 void GameScene::applyInput() {
-  // duck (only when grounded)
+  // horizontal
+  vx = 0.0f;
+  if (leftHeld)  vx -= moveSpeed;
+  if (rightHeld) vx += moveSpeed;
+
+  // duck (only grounded)
   if (duckHeld && onGround) {
     if (!ducking) {
       ducking = true;
       float oldH = player.h;
       player.h = 56.0f;
-      player.y += (oldH - player.h); // keep feet on ground/platform
+      player.y += (oldH - player.h);
     }
   } else {
     if (ducking) {
-      ducking = false;
+      // stand up only if not colliding when standing
       float oldH = player.h;
-      player.h = 92.0f;
-      player.y -= (player.h - oldH);
-      // don't force to world ground; resolveGround/platform will fix it
+      float newH = 92.0f;
+
+      SDL_FRect test = player;
+      test.y -= (newH - oldH);
+      test.h = newH;
+
+      bool blocked = false;
+      for (const auto& o : obstacles) {
+        if (!isSolidForPlayer(o, /*ducking=*/false)) continue;
+        if (AABB(test, o.rect)) { blocked = true; break; }
+      }
+
+      if (!blocked) {
+        ducking = false;
+        player.h = newH;
+        player.y = test.y;
+      }
     }
   }
-
-  // horizontal movement
-  vx = 0.0f;
-  if (leftHeld)  vx -= moveSpeed;
-  if (rightHeld) vx += moveSpeed;
 
   // jump
   if (jumpPressed && onGround && !ducking) {
@@ -285,47 +214,118 @@ void GameScene::applyInput() {
   }
 }
 
-void GameScene::integrate(float dt) {
+void GameScene::update(float dt) {
+  if (waitingForEnter) {
+    jumpPressed = false;
+    return;
+  }
+
+  applyInput();
+
+  // gravity
   vy += gravity * dt;
 
+  // Previous vertical state for crossing checks
+  const float prevY = player.y;
+  const float prevBottom = prevY + player.h;
+
+  // 1) Move X, resolve X collisions
   player.x += vx * dt;
-  player.y += vy * dt;
-
   if (player.x < 30.0f) player.x = 30.0f;
-}
 
-void GameScene::resolveGround() {
+  if (vx != 0.0f) {
+    for (const auto& o : obstacles) {
+      if (!isSolidForPlayer(o, ducking)) continue;
+      if (!AABB(player, o.rect)) continue;
+
+      if (vx > 0.0f) player.x = o.rect.x - player.w;
+      else           player.x = o.rect.x + o.rect.w;
+    }
+  }
+
+  // 2) Move Y, resolve Y collisions
+  player.y += vy * dt;
+  onGround = false;
+
+  for (const auto& o : obstacles) {
+    if (!isSolidForPlayer(o, ducking)) continue;
+    if (!AABB(player, o.rect)) continue;
+
+    const float oTop = o.rect.y;
+    const float oBottom = o.rect.y + o.rect.h;
+
+    const float pTop = player.y;
+    const float pBottom = player.y + player.h;
+
+    if (vy > 0.0f) {
+      // falling -> land on top
+      if (prevBottom <= oTop + 0.5f && pBottom >= oTop) {
+        player.y = oTop - player.h;
+        vy = 0.0f;
+        onGround = true;
+      }
+    } else if (vy < 0.0f) {
+      // rising -> bonk underside
+      if (prevY >= oBottom - 0.5f && pTop <= oBottom) {
+        player.y = oBottom;
+        vy = 0.0f;
+      }
+    } else {
+      // vy == 0, overlapping: prefer standing if we were above
+      if (prevBottom <= oTop + 2.0f) {
+        player.y = oTop - player.h;
+        onGround = true;
+      } else {
+        player.y = oBottom;
+      }
+    }
+  }
+
+  // 3) World ground
   float floorY = groundY - player.h;
   if (player.y >= floorY) {
     player.y = floorY;
     vy = 0.0f;
     onGround = true;
-  } else {
-    onGround = false;
   }
 
-  // keep bull grounded
+  // bull chase
+  bull.x += bullSpeed * dt;
   bull.y = groundY - bull.h;
+
+  // camera follow
+  int rw = 960, rh = 540;
+  if (m_game) m_game->getRenderSize(rw, rh);
+  float targetCam = player.x - (float)rw * 0.30f;
+  camX = std::max(0.0f, targetCam);
+
+  // conditions
+  checkCaught();
+  checkGoalReached();
+
+  jumpPressed = false;
 }
 
 bool GameScene::intersects(const SDL_FRect& a, const SDL_FRect& b) const {
-  return !(a.x + a.w <= b.x || b.x + b.w <= a.x ||
-           a.y + a.h <= b.y || b.y + b.h <= a.y);
+  return AABB(a, b);
 }
 
 void GameScene::checkCaught() {
-  // caught if bull overlaps OR gets "close enough" to your back
   if (intersects(bull, player) || (bull.x + bull.w) >= (player.x + 8.0f)) {
     restartLevel();
   }
 }
 
-// NOTE: checkObstacleHit() is intentionally NOT used anymore.
-// Obstacles do not end the game.
-
 void GameScene::checkGoalReached() {
-  if (player.x >= goalX) {
+  if (player.x >= goalX && !waitingForEnter) {
     waitingForEnter = true;
+
+    const int nextHuman = levelIndex + 2; // "begin level 2"
+    const bool hasNext = nextHuman <= (int)levels.size();
+
+    overlayText = hasNext
+      ? ("Press ENTER to begin Level " + std::to_string(nextHuman))
+      : "Press ENTER to restart";
   }
 }
 
@@ -374,6 +374,12 @@ void GameScene::render(SDL_Renderer* ren) {
   SDL_FRect bar { 20.0f, 20.0f, (rw - 40.0f) * t, 10.0f };
   SDL_RenderFillRectF(ren, &bar);
 
+  // HUD: current level label
+  if (m_game && m_game->font()) {
+    SDL_FRect hudBox { 20.0f, 44.0f, 260.0f, 34.0f };
+    drawTextCentered(ren, m_game->font(), hudLevelText.c_str(), hudBox);
+  }
+
   // overlay when waiting for Enter
   if (waitingForEnter) {
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -384,6 +390,12 @@ void GameScene::render(SDL_Renderer* ren) {
     SDL_SetRenderDrawColor(ren, 240, 240, 240, 220);
     SDL_FRect panel { rw * 0.20f, rh * 0.35f, rw * 0.60f, rh * 0.30f };
     SDL_RenderFillRectF(ren, &panel);
+
+    // message
+    if (m_game && m_game->font() && !overlayText.empty()) {
+      SDL_FRect msgBox { panel.x, panel.y, panel.w, panel.h };
+      drawTextCentered(ren, m_game->font(), overlayText.c_str(), msgBox);
+    }
 
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
   }

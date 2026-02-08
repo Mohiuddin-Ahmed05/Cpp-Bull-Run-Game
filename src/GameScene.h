@@ -1,8 +1,10 @@
+// src/GameScene.h
 #pragma once
 #include <SDL2/SDL.h>
 #include <vector>
+#include <string>
 
-#include "Scene.h"   // your base class
+#include "Scene.h"
 class Game;
 
 enum class ObstacleType { JumpOver, DuckUnder };
@@ -35,13 +37,10 @@ private:
   void generateObstacles(const LevelDef& def);
 
   void applyInput();
-  void integrate(float dt);
-  void resolveGround();
 
   bool intersects(const SDL_FRect& a, const SDL_FRect& b) const;
 
   void checkCaught();
-  void checkObstacleHit();
   void checkGoalReached();
 
 private:
@@ -64,6 +63,10 @@ private:
   std::vector<LevelDef> levels;
   int levelIndex = 0;
   bool waitingForEnter = false;
+
+  // text strings (we render them via drawTextCentered)
+  std::string hudLevelText;
+  std::string overlayText;
 
   // player
   SDL_FRect player{};
