@@ -1,8 +1,9 @@
 // src/GameScene.h
 #pragma once
+
 #include <SDL2/SDL.h>
-#include <vector>
 #include <string>
+#include <vector>
 
 #include "Scene.h"
 class Game;
@@ -24,7 +25,7 @@ struct LevelDef {
 class GameScene final : public Scene {
 public:
   explicit GameScene(Game* game);
-  ~GameScene() override = default;
+  ~GameScene() override; // NOT default: we must destroy textures
 
   void handleEvent(const SDL_Event& e) override;
   void update(float dt) override;
@@ -64,7 +65,7 @@ private:
   int levelIndex = 0;
   bool waitingForEnter = false;
 
-  // text strings (we render them via drawTextCentered)
+  // text strings (render via drawTextCentered)
   std::string hudLevelText;
   std::string overlayText;
 
@@ -81,6 +82,17 @@ private:
 
   // obstacles
   std::vector<Obstacle> obstacles;
+
+  // textures (sprite sheets + static textures)
+  SDL_Texture* texPlayerSheet = nullptr;
+  SDL_Texture* texBullSheet   = nullptr;
+  SDL_Texture* texBlock       = nullptr;
+  SDL_Texture* texBar         = nullptr;
+  SDL_Texture* texBg          = nullptr;
+
+  // animation timers
+  float playerAnimT = 0.0f;
+  float bullAnimT   = 0.0f;
 
   // input
   bool leftHeld = false;

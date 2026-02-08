@@ -2,10 +2,17 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <cstdio>
+#include <SDL2/SDL_image.h>
 
 #include "Game.h"
 
 int main(int, char**) {
+
+  if (!(IMG_Init(IMG_INIT_PNG) & IMG_INIT_PNG)) {
+    std::printf("IMG_Init failed: %s\n", IMG_GetError());
+    // handle error
+  }
+
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
     std::printf("SDL_Init failed: %s\n", SDL_GetError());
     return 1;
@@ -70,5 +77,7 @@ int main(int, char**) {
 
   TTF_Quit();
   SDL_Quit();
+  IMG_Quit();
+  
   return 0;
 }
