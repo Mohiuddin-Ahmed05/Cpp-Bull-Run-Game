@@ -1,0 +1,87 @@
+#pragma once
+#include <SDL2/SDL.h>
+#include <vector>
+
+#include "Scene.h"   // your base class
+class Game;
+
+enum class ObstacleType { JumpOver, DuckUnder };
+
+struct Obstacle {
+  SDL_FRect rect{};
+  ObstacleType type{};
+};
+
+struct LevelDef {
+  float length = 4000.0f;
+  float bullSpeedBonus = 0.0f;
+  int obstacleCount = 12;
+  float obstacleSpacing = 260.0f;
+};
+
+class GameScene final : public Scene {
+public:
+  explicit GameScene(Game* game);
+  ~GameScene() override = default;
+
+  void handleEvent(const SDL_Event& e) override;
+  void update(float dt) override;
+  void render(SDL_Renderer* ren) override;
+
+private:
+  void buildLevels();
+  void startLevel(int idx);
+  void restartLevel();
+  void generateObstacles(const LevelDef& def);
+
+  void applyInput();
+  void integrate(float dt);
+  void resolveGround();
+
+  bool intersects(const SDL_FRect& a, const SDL_FRect& b) const;
+
+  void checkCaught();
+  void checkObstacleHit();
+  void checkGoalReached();
+
+private:
+  Game* m_game = nullptr;
+
+  // world tuning
+  float groundY = 460.0f;
+  float gravity = 2200.0f;
+  float moveSpeed = 420.0f;
+  float jumpVelocity = -900.0f;
+
+  // chaser tuning
+  float bullBaseSpeed = 260.0f;
+
+  // camera / goal
+  float camX = 0.0f;
+  float goalX = 0.0f;
+
+  // levels
+  std::vector<LevelDef> levels;
+  int levelIndex = 0;
+  bool waitingForEnter = false;
+
+  // player
+  SDL_FRect player{};
+  float vx = 0.0f;
+  float vy = 0.0f;
+  bool onGround = false;
+  bool ducking = false;
+
+  // chaser
+  SDL_FRect bull{};
+  float bullSpeed = 0.0f;
+
+  // obstacles
+  std::vector<Obstacle> obstacles;
+
+  // input
+  bool leftHeld = false;
+  bool rightHeld = false;
+  bool duckHeld = false;
+  bool jumpPressed = false; // one-shot
+};

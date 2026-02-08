@@ -1,0 +1,3 @@
+/home/riaz/Github/Gamerun/build/CMakeFiles/game.dir
+/home/riaz/Github/Gamerun/build/CMakeFiles/edit_cache.dir
+/home/riaz/Github/Gamerun/build/CMakeFiles/rebuild_cache.dir

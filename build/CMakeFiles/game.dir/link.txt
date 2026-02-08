@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/game.dir/link.d CMakeFiles/game.dir/src/main.cpp.o CMakeFiles/game.dir/src/Game.cpp.o CMakeFiles/game.dir/src/MenuScene.cpp.o CMakeFiles/game.dir/src/OptionsScene.cpp.o CMakeFiles/game.dir/src/GameScene.cpp.o CMakeFiles/game.dir/src/Text.cpp.o -o game  -lSDL2 -lSDL2_ttf -lSDL2 -lSDL2_ttf
