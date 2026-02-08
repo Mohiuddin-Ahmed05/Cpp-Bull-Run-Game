@@ -1,6 +1,6 @@
 # Cpp Bull Run Game
-
 Arcade-style runner built with SDL2, SDL2_ttf, and SDL2_image. Dodge ground blocks, duck under bars, and outrun the raging bull while advancing through progressively tougher levels.
+![Gameplay preview](assets/sprites/preview.png)
 
 ## Features
 - Scene system with Menu, Options, and Game scenes
