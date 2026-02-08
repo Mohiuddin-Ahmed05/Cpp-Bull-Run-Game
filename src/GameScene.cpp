@@ -1,4 +1,12 @@
-// src/GameScene.cpp
+// src/GameScene.cpp  (PASTE-READY)
+// - Fixes sprite-sheet slicing for YOUR bull_sheet (2 rows x 4 cols = 8 frames)
+// - Fixes sprite-sheet slicing for YOUR player_sheet:
+//     Row 0: 5 run frames
+//     Row 1: col0 = jump, col1 = duck (rest empty)
+// - Keeps obstacles solid + stand-on-top behavior
+// - Uses SDL_image (IMG_Load) textures for bg/block/bar + sprite sheets
+// - Renders HUD level + overlay "Press ENTER ..."
+
 #include "GameScene.h"
 
 #include <algorithm>
@@ -6,42 +14,30 @@
 #include <ctime>
 #include <cstdio>
 #include <string>
+#include <cmath>
 
 #include <SDL2/SDL_image.h>
 
 #include "Game.h"
 #include "Text.h" // drawTextCentered()
 
-// ===================== Sprite sheet config =====================
-// Edit these to match your sprite sheets.
-// Frame count is frames across (single-row sheet).
-static constexpr int PLAYER_FRAMES_RUN  = 6;
-static constexpr int PLAYER_FRAMES_JUMP = 1;
-static constexpr int PLAYER_FRAMES_DUCK = 1;
+// ===================== YOUR SHEET LAYOUTS =====================
+// bull_sheet.png: 2 rows x 4 columns (8 frames total)
+static constexpr int BULL_COLS = 4;
+static constexpr int BULL_ROWS = 2;
+static constexpr float BULL_RUN_FPS = 10.0f;
 
-// If you don't have separate rows for states, keep all = run row.
-// This sample assumes a 3-row sheet:
-//   Row 0: run frames (PLAYER_FRAMES_RUN)
-//   Row 1: jump frame(s)
-//   Row 2: duck frame(s)
+// player_sheet.png:
+// Row 0: 5 run frames
+// Row 1: col0 jump, col1 duck
+static constexpr int PLAYER_RUN_COLS = 5;
+static constexpr int PLAYER_ROWS     = 2;
 static constexpr int PLAYER_ROW_RUN  = 0;
-static constexpr int PLAYER_ROW_JUMP = 1;
-static constexpr int PLAYER_ROW_DUCK = 2;
-
-// Frame pixel size on the sprite sheet (source rect size)
-static constexpr int PLAYER_SRC_W = 64;
-static constexpr int PLAYER_SRC_H = 96;
-
-static constexpr int BULL_FRAMES_RUN = 6;
-static constexpr int BULL_ROW_RUN    = 0;
-static constexpr int BULL_SRC_W      = 96;
-static constexpr int BULL_SRC_H      = 64;
-
-// animation speeds
+static constexpr int PLAYER_ROW_MISC = 1;
+static constexpr int PLAYER_COL_JUMP = 0;
+static constexpr int PLAYER_COL_DUCK = 1;
 static constexpr float PLAYER_RUN_FPS = 12.0f;
-static constexpr float BULL_RUN_FPS   = 10.0f;
-
-// ===============================================================
+// =============================================================
 
 static float frand01() { return (float)std::rand() / (float)RAND_MAX; }
 
@@ -68,7 +64,7 @@ static SDL_Texture* loadTexture(SDL_Renderer* r, const char* path) {
   }
   SDL_Texture* tex = SDL_CreateTextureFromSurface(r, surf);
   SDL_FreeSurface(surf);
-  if (!tex) std::printf("CreateTexture failed (%s): %s\n", path, SDL_GetError());
+  if (!tex) std::printf("SDL_CreateTextureFromSurface failed (%s): %s\n", path, SDL_GetError());
   return tex;
 }
 
@@ -76,58 +72,31 @@ static void destroyTex(SDL_Texture*& t) {
   if (t) { SDL_DestroyTexture(t); t = nullptr; }
 }
 
-static void drawSheetFrame(SDL_Renderer* r,
-                           SDL_Texture* sheet,
-                           int frameIndex,
-                           int rowIndex,
-                           int frameW,
-                           int frameH,
-                           const SDL_FRect& dst,
-                           bool flipX) {
-  if (!r || !sheet) return;
-
-  SDL_Rect src;
-  src.x = frameIndex * frameW;
-  src.y = rowIndex * frameH;
-  src.w = frameW;
-  src.h = frameH;
-
-  SDL_Rect d;
-  d.x = (int)dst.x;
-  d.y = (int)dst.y;
-  d.w = (int)dst.w;
-  d.h = (int)dst.h;
-
-  SDL_RendererFlip flip = flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
-  SDL_RenderCopyEx(r, sheet, &src, &d, 0.0, nullptr, flip);
-}
-
 GameScene::GameScene(Game* game) : m_game(game) {
   std::srand((unsigned)std::time(nullptr));
   buildLevels();
 
-  // Player (no face)
+  // Player collider (no face)
   player.w = 44.0f;
   player.h = 92.0f;
   player.x = 120.0f;
   player.y = groundY - player.h;
 
-  // Bull (no face)
+  // Bull collider (no face)
   bull.w = 86.0f;
   bull.h = 62.0f;
 
-  // ---- load textures (sprite sheets) ----
-  // If these fail, game still runs (it will fallback to rectangles).
-  texPlayerSheet = loadTexture(m_game->renderer(), "assets/sprites/player_sheet.png");
-  texBullSheet   = loadTexture(m_game->renderer(), "assets/sprites/bull_sheet.png");
+  // ---- load textures ----
+  // If these fail, game still runs (falls back to rectangles for that item)
+  SDL_Renderer* r = (m_game ? m_game->renderer() : nullptr);
+  texPlayerSheet = loadTexture(r, "assets/sprites/player_sheet.png");
+  texBullSheet   = loadTexture(r, "assets/sprites/bull_sheet.png");
+  texBlock       = loadTexture(r, "assets/sprites/block.png");
+  texBar         = loadTexture(r, "assets/sprites/bar.png");
+  texBg          = loadTexture(r, "assets/sprites/bg.png");
 
-  texBlock = loadTexture(m_game->renderer(), "assets/sprites/block.png");
-  texBar   = loadTexture(m_game->renderer(), "assets/sprites/bar.png");
-  texBg    = loadTexture(m_game->renderer(), "assets/sprites/bg.png");
-
-  // animation state
   playerAnimT = 0.0f;
-  bullAnimT = 0.0f;
+  bullAnimT   = 0.0f;
 
   startLevel(0);
 }
@@ -187,7 +156,7 @@ void GameScene::startLevel(int idx) {
 
   // reset anim timers
   playerAnimT = 0.0f;
-  bullAnimT = 0.0f;
+  bullAnimT   = 0.0f;
 }
 
 void GameScene::restartLevel() { startLevel(levelIndex); }
@@ -280,7 +249,7 @@ void GameScene::applyInput() {
       ducking = true;
       float oldH = player.h;
       player.h = 56.0f;
-      player.y += (oldH - player.h);
+      player.y += (oldH - player.h); // keep feet grounded
     }
   } else {
     if (ducking) {
@@ -323,7 +292,7 @@ void GameScene::update(float dt) {
 
   // advance animations
   playerAnimT += dt;
-  bullAnimT += dt;
+  bullAnimT   += dt;
 
   // gravity
   vy += gravity * dt;
@@ -441,12 +410,11 @@ void GameScene::render(SDL_Renderer* ren) {
   SDL_RenderClear(ren);
 
   if (texBg) {
-    SDL_FRect bgDst { 0.0f, 0.0f, (float)rw, (float)rh };
     SDL_Rect d { 0, 0, rw, rh };
     SDL_RenderCopy(ren, texBg, nullptr, &d);
   }
 
-  // ground (still draw a floor band)
+  // ground band
   SDL_SetRenderDrawColor(ren, 40, 45, 55, 255);
   SDL_FRect ground { 0.0f, groundY, (float)rw, (float)rh - groundY };
   SDL_RenderFillRectF(ren, &ground);
@@ -456,71 +424,101 @@ void GameScene::render(SDL_Renderer* ren) {
   SDL_FRect goalRect { goalX - camX, groundY - 160.0f, 16.0f, 160.0f };
   SDL_RenderFillRectF(ren, &goalRect);
 
-  // obstacles (texture fallback to rect)
+  // obstacles
   for (const auto& o : obstacles) {
-    SDL_FRect r = o.rect;
-    r.x -= camX;
+    SDL_FRect rf = o.rect;
+    rf.x -= camX;
+
+    SDL_Rect d { (int)rf.x, (int)rf.y, (int)rf.w, (int)rf.h };
 
     if (o.type == ObstacleType::JumpOver) {
-      if (texBlock) {
-        SDL_Rect d { (int)r.x, (int)r.y, (int)r.w, (int)r.h };
-        SDL_RenderCopy(ren, texBlock, nullptr, &d);
-      } else {
+      if (texBlock) SDL_RenderCopy(ren, texBlock, nullptr, &d);
+      else {
         SDL_SetRenderDrawColor(ren, 90, 180, 120, 255);
-        SDL_RenderFillRectF(ren, &r);
+        SDL_RenderFillRectF(ren, &rf);
       }
     } else {
-      if (texBar) {
-        SDL_Rect d { (int)r.x, (int)r.y, (int)r.w, (int)r.h };
-        SDL_RenderCopy(ren, texBar, nullptr, &d);
-      } else {
+      if (texBar) SDL_RenderCopy(ren, texBar, nullptr, &d);
+      else {
         SDL_SetRenderDrawColor(ren, 90, 140, 200, 255);
-        SDL_RenderFillRectF(ren, &r);
+        SDL_RenderFillRectF(ren, &rf);
       }
     }
   }
 
-  // bull (sprite sheet)
+  // bull (2 rows x 4 cols)
   {
-    SDL_FRect b = bull;
-    b.x -= camX;
+    SDL_FRect bf = bull;
+    bf.x -= camX;
 
     if (texBullSheet) {
-      int frame = (int)(bullAnimT * BULL_RUN_FPS) % std::max(1, BULL_FRAMES_RUN);
-      // scale to collider size (bull.w/h)
-      SDL_FRect dst { b.x, b.y, b.w, b.h };
-      drawSheetFrame(ren, texBullSheet, frame, BULL_ROW_RUN, BULL_SRC_W, BULL_SRC_H, dst, /*flipX=*/false);
+      int texW = 0, texH = 0;
+      SDL_QueryTexture(texBullSheet, nullptr, nullptr, &texW, &texH);
+
+      if (texW > 0 && texH > 0) {
+        const int frameW = texW / BULL_COLS;
+        const int frameH = texH / BULL_ROWS;
+
+        const int totalFrames = BULL_COLS * BULL_ROWS;
+        int f = (int)(bullAnimT * BULL_RUN_FPS) % std::max(1, totalFrames);
+        int row = f / BULL_COLS;
+        int col = f % BULL_COLS;
+
+        SDL_Rect src { col * frameW, row * frameH, frameW, frameH };
+        SDL_Rect dst { (int)bf.x, (int)bf.y, (int)bf.w, (int)bf.h };
+        SDL_RenderCopy(ren, texBullSheet, &src, &dst);
+      } else {
+        SDL_SetRenderDrawColor(ren, 210, 70, 70, 255);
+        SDL_RenderFillRectF(ren, &bf);
+      }
     } else {
       SDL_SetRenderDrawColor(ren, 210, 70, 70, 255);
-      SDL_RenderFillRectF(ren, &b);
+      SDL_RenderFillRectF(ren, &bf);
     }
   }
 
-  // player (sprite sheet state: run/jump/duck)
+  // player (row0 = 5 run frames, row1 col0=jump col1=duck)
   {
-    SDL_FRect p = player;
-    p.x -= camX;
+    SDL_FRect pf = player;
+    pf.x -= camX;
 
     if (texPlayerSheet) {
-      int row = PLAYER_ROW_RUN;
-      int frames = PLAYER_FRAMES_RUN;
+      int texW = 0, texH = 0;
+      SDL_QueryTexture(texPlayerSheet, nullptr, nullptr, &texW, &texH);
 
-      if (!onGround) { row = PLAYER_ROW_JUMP; frames = std::max(1, PLAYER_FRAMES_JUMP); }
-      else if (ducking) { row = PLAYER_ROW_DUCK; frames = std::max(1, PLAYER_FRAMES_DUCK); }
+      if (texW > 0 && texH > 0) {
+        const int frameW = texW / PLAYER_RUN_COLS;
+        const int frameH = texH / PLAYER_ROWS;
 
-      // If standing still, freeze on first run frame
-      int frame = 0;
-      if (frames > 1) {
-        if (std::abs(vx) > 1.0f) frame = (int)(playerAnimT * PLAYER_RUN_FPS) % frames;
-        else frame = 0;
+        SDL_Rect src{};
+
+        if (!onGround) {
+          // jump = row1 col0
+          src = { PLAYER_COL_JUMP * frameW, PLAYER_ROW_MISC * frameH, frameW, frameH };
+        } else if (ducking) {
+          // duck = row1 col1
+          src = { PLAYER_COL_DUCK * frameW, PLAYER_ROW_MISC * frameH, frameW, frameH };
+        } else {
+          // run = row0 col0..4
+          int frame = 0;
+          if (std::abs(vx) > 1.0f) {
+            frame = (int)(playerAnimT * PLAYER_RUN_FPS) % PLAYER_RUN_COLS;
+          }
+          src = { frame * frameW, PLAYER_ROW_RUN * frameH, frameW, frameH };
+        }
+
+        SDL_Rect dst { (int)pf.x, (int)pf.y, (int)pf.w, (int)pf.h };
+
+        bool flip = (vx < 0.0f);
+        SDL_RenderCopyEx(ren, texPlayerSheet, &src, &dst, 0.0, nullptr,
+                         flip ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
+      } else {
+        SDL_SetRenderDrawColor(ren, 220, 220, 220, 255);
+        SDL_RenderFillRectF(ren, &pf);
       }
-
-      SDL_FRect dst { p.x, p.y, p.w, p.h };
-      bool flip = (vx < 0.0f);
-      drawSheetFrame(ren, texPlayerSheet, frame, row, PLAYER_SRC_W, PLAYER_SRC_H, dst, flip);
     } else {
       SDL_SetRenderDrawColor(ren, 220, 220, 220, 255);
-      SDL_RenderFillRectF(ren, &p);
+      SDL_RenderFillRectF(ren, &pf);
     }
   }
 
